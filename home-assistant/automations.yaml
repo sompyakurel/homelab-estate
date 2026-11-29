@@ -20,6 +20,11 @@
     entity_id: binary_sensor.driveway_person_occupancy
     from: 'off'
     to: 'on'
+  conditions:
+  - condition: template
+    value_template: '{{ states.automation.driveway_early_warning.attributes.last_triggered
+      is none or (now() - states.automation.driveway_early_warning.attributes.last_triggered).total_seconds()
+      > 180 }}'
   actions:
   - target:
       entity_id: camera.garage
@@ -39,7 +44,7 @@
         endif %}'
       target: media_player.bedroom_echo_dot
       data:
-        type: announce
+        type: tts
     action: notify.alexa_media
   mode: single
 - id: '1795586762824'
@@ -59,7 +64,7 @@
         ''fails'') | join('', '') }}.'
       target: media_player.bedroom_echo_dot
       data:
-        type: announce
+        type: tts
   mode: single
 - id: '1795471474533'
   alias: Garage motion announcement
@@ -91,7 +96,7 @@
   - action: notify.alexa_media
     data:
       data:
-        type: announce
+        type: tts
       message: Good night. {% if is_state('lock.front_door', 'locked') %}The front
         door is locked.{% else %}The front door is unlocked.{% endif %} {% if states('camera.porch')
         not in ['unavailable', 'unknown'] %}The porch camera is on.{% else %}The porch
@@ -208,7 +213,7 @@
       message: '{{ state_attr(''sensor.estate_briefing'', ''text'') }}'
       target: media_player.bedroom_echo_dot
       data:
-        type: announce
+        type: tts
   mode: single
 - id: '1795458074344'
   alias: New automation
@@ -239,7 +244,7 @@
   - action: notify.alexa_media
     data:
       data:
-        type: announce
+        type: tts
       message: '{% set v = states(''sensor.porch_digest_visitors'') | int(0) %}{%
         set s = states(''sensor.porch_digest_strangers'') | int(0) %}{% set d = states(''sensor.porch_digest_deliveries'')
         | int(0) %}{% if v == 0 and s == 0 and d == 0 %}Nothing to report from the
@@ -292,8 +297,8 @@
   conditions:
   - condition: template
     value_template: '{{ trigger.payload_json.type == ''face'' and trigger.payload_json.camera
-      == ''porch'' and trigger.payload_json.name in [''Som'', ''Mom'', ''Sami''] and
-      trigger.payload_json.score > 0.7 }}
+      == ''porch'' and trigger.payload_json.name in [''Som'', ''Mom'', ''Sami'', ''dad'',
+      ''Dad''] and trigger.payload_json.score > 0.7 }}
 
       '
   - condition: time
@@ -311,9 +316,9 @@
   - action: notify.alexa_media
     data:
       message: Namaste, welcome home, {{ trigger.payload_json.name }}
-      target: media_player.som_s_echo_show_11
+      target: media_player.bedroom_echo_dot
       data:
-        type: announce
+        type: tts
   - if:
     - condition: template
       value_template: '{{ trigger.payload_json.name != ''Som'' }}'
@@ -331,27 +336,18 @@
   mode: single
 - id: '1795492300318'
   alias: Porch package note
-  description: ''
+  description: 'Package left on the porch: when the classifier reports package_present
+    for 15s, speak the wallet line and send a phone alert. The quick-unknown-visit
+    trigger was removed 2026-11-28 because it fired the wallet line for salespeople
+    and for Som testing with his face covered, when no package was left. Quick unknown
+    visitors are handled by porch_quick_visitor instead.'
   triggers:
-  - trigger: mqtt
-    options:
-      topic: frigate/events
   - trigger: state
     entity_id: sensor.porch_porch_packages_classification
     to: package_present
-    for: 00:00:20
+    for: 00:00:15
     from: clear
-  conditions:
-  - condition: template
-    value_template: '{{ (trigger.platform == ''mqtt'' and trigger.payload_json.type
-      == ''end'' and trigger.payload_json.after.camera == ''porch'' and trigger.payload_json.after.label
-      == ''person'' and (trigger.payload_json.after.sub_label is none or trigger.payload_json.after.sub_label
-      | length == 0) and (trigger.payload_json.after.end_time - trigger.payload_json.after.start_time)
-      >= 20 and (trigger.payload_json.after.end_time - trigger.payload_json.after.start_time)
-      <= 180 and ''approach'' in trigger.payload_json.after.entered_zones) or (trigger.platform
-      == ''state'' and trigger.to_state.state == ''package_present'') }}
-
-      '
+  conditions: []
   actions:
   - if:
     - condition: time
@@ -371,7 +367,7 @@
         message: Here goes my wallet again.
         target: media_player.bedroom_echo_dot
         data:
-          type: announce
+          type: tts
   - action: camera.snapshot
     metadata: {}
     target:
@@ -381,8 +377,7 @@
   - action: notify.mobile_app_iphone
     data:
       title: Package may have been left
-      message: An unrecognised visitor came and left quickly — check the porch for
-        a delivery.
+      message: A package is on the porch.
       data:
         image: /local/porch_doorstep.jpg
   - action: mqtt.publish
@@ -391,6 +386,141 @@
       retain: true
       payload: '{{ states(''sensor.porch_digest_deliveries'') | int(0) + 1 }}'
   - delay: 00:02:00
+  mode: single
+- id: porch_quick_visitor
+  alias: Porch quick visitor
+  description: Quick unknown visitor at the door (approved design 2026-11-28). Triggers
+    the instant someone enters the doorstep zone (no hold time — the zone sensors
+    flicker), waits 4s for face recognition to catch up, then speaks a rotating greeting
+    ONLY if the face is still not a known person, no package is present, no receptionist
+    session is active and no known-person greeting fired in the last 60s. Catches
+    visitors who leave at 5-6s, before the 10s receptionist linger. The phone record
+    moved to the visit-end automation (porch_quick_visitor_record) so a visitor who
+    stays and gets the receptionist is not double-reported.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.doorstep_person_occupancy
+    to: 'on'
+  conditions:
+  - condition: template
+    value_template: '{{ states.binary_sensor.approach_person_occupancy.last_changed
+      is not none and (now() - states.binary_sensor.approach_person_occupancy.last_changed).total_seconds()
+      < 60 and (states.lock.front_door.last_changed is none or (now() - states.lock.front_door.last_changed).total_seconds()
+      > 180) and (states.automation.porch_quick_visitor.attributes.last_triggered
+      is none or (now() - states.automation.porch_quick_visitor.attributes.last_triggered).total_seconds()
+      > 60) }}'
+  - condition: time
+    after: 07:00:00
+    before: '22:00:00'
+    weekday:
+    - sun
+    - mon
+    - tue
+    - wed
+    - thu
+    - fri
+    - sat
+  actions:
+  - delay: 00:00:04
+  - if:
+    - condition: template
+      value_template: '{{ states(''sensor.porch_last_recognized_face'') not in [''Som'',
+        ''Mom'', ''Sami'', ''dad'', ''Dad''] and (states.automation.porch_greeting.attributes.last_triggered
+        is none or (now() - states.automation.porch_greeting.attributes.last_triggered).total_seconds()
+        > 60) and states(''sensor.porch_porch_packages_classification'') != ''package_present''
+        and states(''binary_sensor.porch_receptionist_active'') != ''on'' }}'
+    then:
+    - action: notify.alexa_media
+      data:
+        message: '{{ "Hi there — can I help you?" if (states(''sensor.porch_digest_strangers'')
+          | int(0)) % 2 == 0 else "Hello — what can I do for you?" }}'
+        target: media_player.bedroom_echo_dot
+        data:
+          type: tts
+  mode: single
+  max_exceeded: silent
+- id: porch_quick_visitor_record
+  alias: Porch quick visitor record
+  description: Phone record for a quick unknown visitor, on visit end. Fires when
+    the doorstep has been empty for 5s (flicker-tolerant 'they left'), only if the
+    quick greeting fired within the last 30s (so the whole visit was under ~30s),
+    the face never matched a known person, and the receptionist never fired for this
+    visit (it handles lingering visitors itself, via the unknown-person alert). Snapshot
+    + phone alert + strangers-digest increment.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.doorstep_person_occupancy
+    to: 'off'
+    for: 00:00:05
+  conditions:
+  - condition: template
+    value_template: '{{ states.automation.porch_quick_visitor.attributes.last_triggered
+      is not none and (now() - states.automation.porch_quick_visitor.attributes.last_triggered).total_seconds()
+      < 30 and states(''sensor.porch_last_recognized_face'') not in [''Som'', ''Mom'',
+      ''Sami'', ''dad'', ''Dad''] and (states.automation.porch_receptionist_start.attributes.last_triggered
+      is none or (now() - states.automation.porch_receptionist_start.attributes.last_triggered).total_seconds()
+      > 60) and states(''binary_sensor.porch_receptionist_active'') != ''on'' }}'
+  actions:
+  - action: camera.snapshot
+    metadata: {}
+    target:
+      entity_id: camera.porch
+    data:
+      filename: /config/www/porch_quick_visitor.jpg
+  - action: notify.mobile_app_iphone
+    data:
+      title: Quick visitor at the porch
+      message: An unknown visitor was at the porch for under 30 seconds.
+      data:
+        image: /local/porch_quick_visitor.jpg
+  - action: mqtt.publish
+    data:
+      topic: porch/digest/strangers
+      retain: true
+      payload: '{{ states(''sensor.porch_digest_strangers'') | int(0) + 1 }}'
+  mode: single
+- id: porch_receptionist_active_failsafe
+  alias: Porch receptionist active failsafe
+  description: If the receptionist active flag has been on for 90s, clear it. Protects
+    against a crashed receptionist script leaving the flag stuck on (which would block
+    the receptionist and the unknown-person alert from ever speaking again). A normal
+    conversation ends well before 90s; the script publishes active=off on done.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.porch_receptionist_active
+    to: 'on'
+    for: 00:01:30
+  conditions: []
+  actions:
+  - action: mqtt.publish
+    data:
+      topic: porch/receptionist/active
+      payload: 'off'
+      retain: true
+  mode: single
+- id: porch_receptionist_closing
+  alias: Porch receptionist closing
+  description: Speak a polite closing line published by the receptionist service (no-speech
+    timeout), but ONLY if the doorstep or approach is still occupied — never say goodbye
+    to an empty porch.
+  triggers:
+  - trigger: mqtt
+    options:
+      topic: porch/receptionist/closing
+  conditions:
+  - condition: template
+    value_template: '{{ is_state(''binary_sensor.doorstep_person_occupancy'', ''on'')
+      or (now() - states.binary_sensor.doorstep_person_occupancy.last_changed).total_seconds()
+      < 5 or is_state(''binary_sensor.approach_person_occupancy'', ''on'') or (now()
+      - states.binary_sensor.approach_person_occupancy.last_changed).total_seconds()
+      < 5 }}'
+  actions:
+  - action: notify.alexa_media
+    data:
+      message: '{{ trigger.payload }}'
+      target: media_player.bedroom_echo_dot
+      data:
+        type: tts
   mode: single
 - id: porch_receptionist_reply
   alias: Porch receptionist reply
@@ -404,27 +534,27 @@
   - action: notify.alexa_media
     data:
       message: '{{ trigger.payload }}'
-      target: media_player.som_s_echo_show_11
+      target: media_player.bedroom_echo_dot
       data:
-        type: announce
+        type: tts
   mode: single
 - id: porch_receptionist_start
   alias: Porch receptionist start
   description: 'Stranger at the porch: speak the opener and start the AI receptionist
-    service on CT 105.'
+    service on CT 105. Triggers the instant someone enters the doorstep zone (no hold
+    time — the zone sensors flicker and never stay on for 10s straight), waits 5s
+    in the actions so only a lingering visitor gets it, then speaks ONLY if the person
+    is still there, the face is still not a known person and no package is present.'
   triggers:
-  - trigger: mqtt
-    options:
-      topic: frigate/events
+  - trigger: state
+    entity_id: binary_sensor.doorstep_person_occupancy
+    to: 'on'
   conditions:
   - condition: template
-    value_template: '{{ trigger.payload_json.type == ''end'' and trigger.payload_json.after.camera
-      == ''porch'' and trigger.payload_json.after.label == ''person'' and (trigger.payload_json.after.sub_label
-      is none or trigger.payload_json.after.sub_label | length == 0) and ''approach''
-      in trigger.payload_json.after.entered_zones and states(''sensor.porch_porch_packages_classification'')
-      != ''package_present'' and (states.lock.front_door.last_changed is none or (now()
-      - states.lock.front_door.last_changed).total_seconds() > 180) and trigger.payload_json.after.entered_zones[0]
-      != ''doorstep'' }}'
+    value_template: '{{ states.binary_sensor.approach_person_occupancy.last_changed
+      is not none and (now() - states.binary_sensor.approach_person_occupancy.last_changed).total_seconds()
+      < 60 and (states.lock.front_door.last_changed is none or (now() - states.lock.front_door.last_changed).total_seconds()
+      > 120) }}'
   - condition: time
     after: 07:00:00
     before: '22:00:00'
@@ -436,87 +566,91 @@
     - thu
     - fri
     - sat
+  - condition: template
+    value_template: '{{ states(''binary_sensor.porch_receptionist_active'') != ''on''
+      }}'
   actions:
-  - action: notify.alexa_media
-    data:
-      message: Sorry, I do not recognise you. How can I help you?
-      target: media_player.som_s_echo_show_11
+  - delay: 00:00:05
+  - if:
+    - condition: template
+      value_template: '{{ (is_state(''binary_sensor.doorstep_person_occupancy'', ''on'')
+        or (now() - states.binary_sensor.doorstep_person_occupancy.last_changed).total_seconds()
+        < 10) and states(''sensor.porch_last_recognized_face'') not in [''Som'', ''Mom'',
+        ''Sami'', ''dad'', ''Dad''] and states(''sensor.porch_porch_packages_classification'')
+        != ''package_present'' and states(''binary_sensor.porch_receptionist_active'')
+        != ''on'' }}'
+    then:
+    - action: mqtt.publish
       data:
-        type: announce
-  - action: mqtt.publish
-    data:
-      topic: porch/receptionist/start
-      payload: start
+        topic: porch/receptionist/active
+        payload: 'on'
+        retain: true
+    - action: notify.alexa_media
+      data:
+        message: Sorry, I do not recognise you. How can I help you?
+        target: media_player.bedroom_echo_dot
+        data:
+          type: tts
+    - action: mqtt.publish
+      data:
+        topic: porch/receptionist/start
+        payload: start
   mode: single
+  max_exceeded: silent
 - id: '1795482933697'
   alias: Porch unknown person
-  description: ''
+  description: Unknown person lingering at the porch. Triggers the instant someone
+    enters the doorstep zone (no hold time — the zone sensors flicker and never stay
+    on for 10s straight), waits 10s in the actions so only a lingering visitor gets
+    it, then runs the original actions ONLY if the person is still there and the face
+    is still not a known person.
   triggers:
-  - trigger: mqtt
-    options:
-      topic: frigate/events
+  - trigger: state
+    entity_id: binary_sensor.doorstep_person_occupancy
+    to: 'on'
   conditions:
   - condition: template
-    value_template: '{{ trigger.payload_json.type == ''end'' and trigger.payload_json.after.camera
-      == ''porch'' and trigger.payload_json.after.label == ''person'' and (trigger.payload_json.after.sub_label
-      is none or trigger.payload_json.after.sub_label | length == 0) and ''approach''
-      in trigger.payload_json.after.entered_zones and states(''sensor.porch_porch_packages_classification'')
-      != ''package_present'' and (states.lock.front_door.last_changed is none or (now()
-      - states.lock.front_door.last_changed).total_seconds() > 180) and trigger.payload_json.after.entered_zones[0]
-      != ''doorstep'' }}'
+    value_template: '{{ states.binary_sensor.approach_person_occupancy.last_changed
+      is not none and (now() - states.binary_sensor.approach_person_occupancy.last_changed).total_seconds()
+      < 60 and (states.lock.front_door.last_changed is none or (now() - states.lock.front_door.last_changed).total_seconds()
+      > 180) }}'
   actions:
+  - delay: 00:00:10
   - if:
-    - condition: time
-      after: 07:00:00
-      before: '22:00:00'
-      weekday:
-      - sun
-      - mon
-      - tue
-      - wed
-      - thu
-      - fri
-      - sat
+    - condition: template
+      value_template: '{{ (is_state(''binary_sensor.doorstep_person_occupancy'', ''on'')
+        or (now() - states.binary_sensor.doorstep_person_occupancy.last_changed).total_seconds()
+        < 5) and states(''sensor.porch_last_recognized_face'') not in [''Som'', ''Mom'',
+        ''Sami'', ''dad'', ''Dad''] }}'
     then:
-    - delay: 00:00:15
-    - if:
-      - condition: template
-        value_template: '{{ states.automation.porch_greeting.attributes.last_triggered
-          is none or (now() - states.automation.porch_greeting.attributes.last_triggered).total_seconds()
-          > 90 }}'
-      then:
-      - action: notify.alexa_media
-        data:
-          message: You might be looking at the wrong house. Stranger dtetected
-          target: media_player.bedroom_echo_dot
-          data:
-            type: announce
-  - action: camera.snapshot
-    metadata: {}
-    target:
-      entity_id: camera.porch
-    data:
-      filename: /config/www/porch_unknown.jpg
-  - action: notify.mobile_app_iphone
-    data:
-      title: Unknown person at the porch
-      message: Someone Frigate doesn't recognise was at the porch camera.
+    - action: camera.snapshot
+      metadata: {}
+      target:
+        entity_id: camera.porch
       data:
-        image: /local/porch_unknown.jpg
-  - action: mqtt.publish
-    data:
-      topic: porch/digest/strangers
-      retain: true
-      payload: '{{ states(''sensor.porch_digest_strangers'') | int(0) + 1 }}'
-  - delay:
-      hours: 0
-      minutes: 1
-      seconds: 0
-      milliseconds: 0
+        filename: /config/www/porch_unknown.jpg
+    - action: notify.mobile_app_iphone
+      data:
+        title: Unknown person at the porch
+        message: Someone Frigate doesn't recognise was at the porch camera.
+        data:
+          image: /local/porch_unknown.jpg
+    - action: mqtt.publish
+      data:
+        topic: porch/digest/strangers
+        retain: true
+        payload: '{{ states(''sensor.porch_digest_strangers'') | int(0) + 1 }}'
+    - delay:
+        hours: 0
+        minutes: 1
+        seconds: 0
+        milliseconds: 0
   mode: single
 - id: '1795481442991'
   alias: porch unlock
-  description: ''
+  description: '[2026-11-28: Dad removed from the unlock list until face training
+    is fixed — a stranger read as Dad must not unlock the door. Dad is still greeted
+    by the greeting automation.]'
   triggers:
   - trigger: mqtt
     options:

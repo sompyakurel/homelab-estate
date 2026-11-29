@@ -67,9 +67,9 @@ cameras:
       output_args:
         record: preset-record-generic-audio-aac
     detect:
-      width: 1280
-      height: 720
-      fps: 10
+      width: 1920
+      height: 1080
+      fps: 5
     zones:
       approach:
         friendly_name: Approach
@@ -81,6 +81,7 @@ cameras:
         friendly_name: Doorstep
         enabled: true
         coordinates: 0.10,0.58,0.72,0.58,0.72,0.99,0.10,0.99
+        inertia: 3
   garage:
     ffmpeg:
       inputs:
@@ -106,6 +107,10 @@ semantic_search:
 face_recognition:
   enabled: true
   model_size: large
+  detection_threshold: 0.75
+  min_area: 2500
+  min_faces: 3
+  blur_confidence_filter: true
 lpr:
   enabled: false
 classification:
