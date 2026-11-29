@@ -140,8 +140,8 @@
   - condition: template
     value_template: '{{ trigger.entity_id == ''device_tracker.iphone'' or (trigger.entity_id
       == ''sensor.iphone_ssid'' and trigger.from_state is not none and trigger.from_state.state
-      in [''YOUR_HOME_SSID'', ''YOUR_HOME_SSID_EXT''] and trigger.to_state is not none and trigger.to_state.state
-      not in [''YOUR_HOME_SSID'', ''YOUR_HOME_SSID_EXT'']) }}
+      in [''ThePyaks'', ''ThePyaks_EXT''] and trigger.to_state is not none and trigger.to_state.state
+      not in [''ThePyaks'', ''ThePyaks_EXT'']) }}
 
       '
   actions:
@@ -481,15 +481,16 @@
   mode: single
 - id: porch_receptionist_active_failsafe
   alias: Porch receptionist active failsafe
-  description: If the receptionist active flag has been on for 90s, clear it. Protects
-    against a crashed receptionist script leaving the flag stuck on (which would block
-    the receptionist and the unknown-person alert from ever speaking again). A normal
-    conversation ends well before 90s; the script publishes active=off on done.
+  description: If the receptionist active flag has been on for 5 minutes, clear it.
+    Protects against a crashed receptionist script leaving the flag stuck on (which
+    would block the receptionist and the unknown-person alert from ever speaking again).
+    A 5-exchange conversation can run 2-3 minutes, so the old 90s timeout fired mid-conversation
+    and let the opener replay; the script publishes active=off on done.
   triggers:
   - trigger: state
     entity_id: binary_sensor.porch_receptionist_active
     to: 'on'
-    for: 00:01:30
+    for: 00:05:00
   conditions: []
   actions:
   - action: mqtt.publish
@@ -542,7 +543,7 @@
   alias: Porch receptionist start
   description: 'Stranger at the porch: speak the opener and start the AI receptionist
     service on CT 105. Triggers the instant someone enters the doorstep zone (no hold
-    time — the zone sensors flicker and never stay on for 10s straight), waits 5s
+    time — the zone sensors flicker and never stay on for 10s straight), waits 10s
     in the actions so only a lingering visitor gets it, then speaks ONLY if the person
     is still there, the face is still not a known person and no package is present.'
   triggers:
